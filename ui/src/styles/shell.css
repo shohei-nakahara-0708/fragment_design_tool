@@ -334,6 +334,7 @@ body {
 
 .lecture-tool-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
 }
 
@@ -1750,6 +1751,169 @@ body {
   border-color: rgba(37, 99, 235, 0.7);
 }
 
+.csl-report-query-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid rgba(203, 213, 225, 0.95);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.csl-report-query-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.csl-report-query-card__label {
+  min-width: 0;
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 950;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csl-report-query-card__code {
+  max-height: 220px;
+  overflow: auto;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: "SFMono-Regular", Consolas, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.csl-report-query-card__button {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  padding: 5px 9px;
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  border-radius: 7px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 950;
+}
+
+.csl-report-query-card__button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.csl-report-file-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+.csl-report-file-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.csl-report-file-row__name {
+  overflow: hidden;
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 900;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csl-report-file-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.csl-report-file-row__input {
+  max-width: 190px;
+  font-size: 12px;
+}
+
+.csl-report-file-row__filename {
+  overflow: hidden;
+  max-width: 160px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csl-report-vault-row {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(226, 232, 240, 0.85);
+}
+
+.csl-report-vault-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.csl-report-vault-row__keyword {
+  color: #0f172a;
+  font-size: 13px;
+  font-weight: 950;
+}
+
+.csl-report-vault-row__env {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.csl-report-vault-row__env-label {
+  flex: 0 0 auto;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 950;
+  white-space: nowrap;
+}
+
+.csl-report-vault-row__link {
+  overflow: hidden;
+  flex: 1 1 260px;
+  min-width: 0;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.csl-report-vault-row__link:hover {
+  text-decoration: underline;
+}
+
+.csl-report-vault-row__input {
+  flex: 0 0 auto;
+  width: 90px;
+}
+
 @media (max-width: 960px) {
   .app-shell {
     display: block;
@@ -1863,4 +2027,19 @@ body {
 
 .mt_10 {
   margin-top: 10px;
+}
+/* Company navigation */
+.app-sidebar { overflow-y: auto; }
+.app-sidebar__nav { gap: 20px; }
+.app-sidebar__group { min-width: 0; }
+.app-sidebar__company { margin: 0 12px 7px; color: #64748b; font-size: 11px; font-weight: 800; letter-spacing: .05em; }
+.app-sidebar__group-links { display: grid; gap: 3px; }
+.app-sidebar__group-links .app-sidebar__link { padding: 10px 12px; }
+@media (max-width: 960px) {
+  .app-sidebar__nav { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+}
+@media (max-width: 640px) {
+  .app-sidebar__nav { grid-template-columns: minmax(0, 1fr); }
+  .app-sidebar__group-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .app-sidebar__company { margin-top: 5px; }
 }

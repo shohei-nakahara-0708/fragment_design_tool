@@ -65,6 +65,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import logging
 
+import csl_report_service
+import csl_report_storage
 import regeneron_fragments
 import regeneron_sheet
 
@@ -14834,6 +14836,10 @@ regeneron_service = regeneron_fragments.FragmentService(
 # REGENERON_API_ENABLED=0 keeps only the background inbox/transcript/Chat work (e.g. production while the UI stays local).
 if os.getenv("REGENERON_API_ENABLED", "1").lower() not in ("0", "false", "no"):
     app.include_router(regeneron_fragments.create_router(regeneron_service))
+# The ZIP tools (Shared付きスライド・動画スライド, PDFスライド, フォルダZIP) are local-only: mounted just when ZIP_TOOLS_ENABLED=1 (set in the gitignored .env).
+if os.getenv("ZIP_TOOLS_ENABLED", "").lower() in ("1", "true", "yes"):
+    import zip_tools
+    app.include_router(zip_tools.create_router(DATA_DIR))
 
 app.add_middleware(
     CORSMiddleware,
@@ -14844,6 +14850,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 app.mount("/fonts", StaticFiles(directory=str(APP_DIR / "fonts")), name="fonts")
@@ -17160,7 +17167,18 @@ def _stamp_mail_compose_stamp_img(banner_path: Path, output_path: Path) -> dict[
         banner = _stamp_mail_flatten_image(banner_src)
         footer = _stamp_mail_flatten_image(footer_src)
 
-        canvas_width = max(header.width, banner.width, footer.width)
+        # 拡大するとぼやけるため、幅は「バナー幅」と「header/footer 幅（1200）」の小さい方に揃える。
+        # バナーが小さければ header/footer を縮小、大きければバナーを縮小し、左右の余白を出さない
+        canvas_width = min(banner.width, max(header.width, footer.width))
+
+        def _fit_width(img: Image.Image) -> Image.Image:
+            if img.width == canvas_width:
+                return img
+            height = max(1, round(img.height * canvas_width / img.width))
+            return img.resize((canvas_width, height), Image.LANCZOS)
+
+        header, banner, footer = _fit_width(header), _fit_width(banner), _fit_width(footer)
+
         canvas_height = header.height + banner.height + footer.height
         canvas = Image.new("RGB", (canvas_width, canvas_height), "white")
         y = 0
@@ -18362,6 +18380,233 @@ async def csl_lecture_tool_result_file(session_id: str, rel_path: str, request: 
     return FileResponse(target, media_type=media_type)
 
 
+def _csl_report_zip(outputs: dict) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path, data in outputs.items():
+            if path.startswith("_BK/"):
+                continue
+            zf.writestr(path, data)
+    return buf.getvalue()
+
+
+def _csl_report_read_uploads(files: List[UploadFile], paths: List[str]) -> dict:
+    files = files or []
+    paths = paths or []
+    if len(files) != len(paths):
+        raise HTTPException(
+            status_code=400,
+            detail=f"file と path の数が一致しません (files={len(files)} paths={len(paths)})",
+        )
+    out: dict = {}
+    for up, p in zip(files, paths):
+        if not p:
+            continue
+        out[p] = up.file.read()
+    return out
+
+
+@app.post("/csl-multichannel-report/csv-to-json")
+async def csl_multichannel_report_csv_to_json(
+    variant: str = Form(...),
+    period_start: Optional[str] = Form(None),
+    period_end: Optional[str] = Form(None),
+    persist: bool = Form(False),
+    files: List[UploadFile] = File(default=[]),
+    paths: List[str] = Form(default=[]),
+):
+    """variant: 'standard' (通常用) | 'doctor' (医師別用)。
+
+    files / paths は同じ長さの並列リスト。paths[i] は workdir 内の相対パス
+    (例: 'masterData/User.csv', 'createData/BigQuery.csv')。
+    masterData/*.csv が含まれない場合は Storage の master-csv/ から自動補完する。
+    """
+    if variant not in ("standard", "doctor"):
+        raise HTTPException(status_code=400, detail="variant は standard | doctor")
+
+    inputs = _csl_report_read_uploads(files, paths)
+
+    master_from_storage = csl_report_storage.fetch_master_csv()
+    for k, v in master_from_storage.items():
+        inputs.setdefault(k, v)
+
+    if variant == "standard":
+        missing_master = [
+            n for n in ("TargetList_ALL_NEW.csv", "User.csv") if f"masterData/{n}" not in inputs
+        ]
+        if missing_master:
+            raise HTTPException(
+                status_code=400,
+                detail=f"masterData CSV が見つかりません: {missing_master}. 管理画面から Storage にアップロードしてください。",
+            )
+        try:
+            outputs = csl_report_service.convert_standard(inputs)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"変換エラー: {e}")
+    else:
+        if not period_start:
+            raise HTTPException(status_code=400, detail="医師別用は period_start (YYYY-MM-DD) が必要です")
+
+        missing_master = [
+            n for n in ("TargetList_ALL_NEW.csv", "TargetList_ALL_OLD.csv", "User.csv")
+            if f"masterData/{n}" not in inputs
+        ]
+        if missing_master:
+            raise HTTPException(
+                status_code=400,
+                detail=f"masterData CSV が見つかりません: {missing_master}. 管理画面から Storage にアップロードしてください。",
+            )
+
+        current_period = csl_report_storage.period_key_from_date(period_start)
+        legacy_period = csl_report_storage.legacy_period_for(current_period)
+
+        csvs = {k: v for k, v in inputs.items() if not k.startswith("_BK/") and not k.endswith(".json")}
+        past = {k: v for k, v in inputs.items() if k.startswith("masterData/") and k.endswith(".json")}
+        bk: dict = {}
+
+        if legacy_period:
+            try:
+                fetched_past = csl_report_storage.fetch_past_master(period=legacy_period)
+                for k, v in fetched_past.items():
+                    past.setdefault(k, v)
+            except Exception:
+                pass
+
+        if persist:
+            try:
+                exclude_d = period_end.replace("-", "") if period_end else None
+                fetched_bk = csl_report_storage.fetch_latest_bk(exclude=exclude_d, before=exclude_d)
+                for k, v in fetched_bk.items():
+                    bk.setdefault(k, v)
+                for ev_name in csl_report_storage.EVENT_CSV_FILES:
+                    rel = f"createData/{ev_name}"
+                    if rel in csvs:
+                        try:
+                            csl_report_storage.upload_event_csv(ev_name, csvs[rel])
+                        except Exception:
+                            pass
+                fetched_event = csl_report_storage.fetch_event_csv()
+                for k, v in fetched_event.items():
+                    csvs.setdefault(k, v)
+            except Exception:
+                pass
+
+        try:
+            outputs = csl_report_service.convert_doctor(
+                csvs, period_start=period_start, period_end=period_end,
+                past_data=past or None, bk_files=bk or None,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"変換エラー: {e}")
+
+        if persist:
+            try:
+                csl_report_storage.upload_master(outputs, period=current_period)
+                csl_report_storage.upload_bk(outputs)
+            except Exception:
+                pass
+
+    zip_bytes = _csl_report_zip(outputs)
+    fname = f"csl-multichannel-report-{variant}.zip"
+    return StreamingResponse(
+        io.BytesIO(zip_bytes),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
+@app.get("/csl-multichannel-report/master-csv")
+async def csl_multichannel_report_list_master_csv():
+    return csl_report_storage.list_master_csv()
+
+
+@app.post("/csl-multichannel-report/master-csv")
+async def csl_multichannel_report_upload_master_csv(name: str = Form(...), file: UploadFile = File(...)):
+    if name not in csl_report_storage.MASTER_CSV_FILES:
+        raise HTTPException(status_code=400, detail=f"未知の master CSV: {name}")
+    data = await file.read()
+    if not csl_report_storage.upload_master_csv(name, data):
+        raise HTTPException(status_code=500, detail="アップロードに失敗しました")
+    return {"name": name, "size": len(data)}
+
+
+@app.get("/csl-multichannel-report/event-csv")
+async def csl_multichannel_report_list_event_csv():
+    return csl_report_storage.list_event_csv()
+
+
+@app.post("/csl-multichannel-report/event-csv")
+async def csl_multichannel_report_upload_event_csv(name: str = Form(...), file: UploadFile = File(...)):
+    if name not in csl_report_storage.EVENT_CSV_FILES:
+        raise HTTPException(status_code=400, detail=f"未知の event CSV: {name}")
+    data = await file.read()
+    if not csl_report_storage.upload_event_csv(name, data):
+        raise HTTPException(status_code=500, detail="アップロードに失敗しました")
+    return {"name": name, "size": len(data)}
+
+
+@app.get("/csl-multichannel-report/past-master")
+async def csl_multichannel_report_list_past_master(period_start: Optional[str] = None):
+    if not period_start:
+        return {"needed": False, "period": None, "files": csl_report_storage.list_past_master(period=None)}
+    current = csl_report_storage.period_key_from_date(period_start)
+    legacy = csl_report_storage.legacy_period_for(current)
+    if not legacy:
+        return {"needed": False, "period": None, "files": csl_report_storage.list_past_master(period=None)}
+    return {"needed": True, "period": legacy, "files": csl_report_storage.list_past_master(period=legacy)}
+
+
+@app.get("/csl-multichannel-report/query-text")
+async def csl_multichannel_report_query_text(
+    variant: str = "standard",
+    period_start: Optional[str] = None,
+    period_end: Optional[str] = None,
+):
+    if variant not in ("standard", "doctor"):
+        raise HTTPException(status_code=400, detail="variant は standard | doctor")
+    if variant == "standard":
+        queries = csl_report_service.build_standard_queries(period_start, period_end)
+    else:
+        queries = csl_report_service.build_doctor_queries(period_start, period_end)
+    return {"queries": queries}
+
+
+@app.get("/csl-multichannel-report/vault-map")
+async def csl_multichannel_report_get_vault_map():
+    return {
+        "test_base": csl_report_storage.TEST_VAULT_BASE,
+        "release_base": csl_report_storage.RELEASE_VAULT_BASE,
+        "items": csl_report_storage.get_vault_map(),
+    }
+
+
+@app.put("/csl-multichannel-report/vault-map")
+async def csl_multichannel_report_put_vault_map(items: list = Body(...)):
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="リスト形式で送信してください")
+    cleaned = []
+    for it in items:
+        if not isinstance(it, dict):
+            raise HTTPException(status_code=400, detail="各エントリはオブジェクトである必要があります")
+        keyword = (it.get("keyword") or "").strip()
+        test_id = re.sub(r"\D", "", str(it.get("test") or ""))
+        release_id = re.sub(r"\D", "", str(it.get("release") or ""))
+        if not keyword:
+            continue
+        cleaned.append({"keyword": keyword, "test": test_id, "release": release_id})
+    if not csl_report_storage.set_vault_map(cleaned):
+        raise HTTPException(status_code=500, detail="保存に失敗しました")
+    return {
+        "test_base": csl_report_storage.TEST_VAULT_BASE,
+        "release_base": csl_report_storage.RELEASE_VAULT_BASE,
+        "items": cleaned,
+    }
+
+
 @app.post("/upload/simple/stream")
 async def upload_simple_stream(
     files: List[UploadFile] = File(...),
@@ -19549,6 +19794,7 @@ async def _data_cleanup_loop() -> None:
 @app.on_event("startup")
 async def start_data_cleanup_loop():
     asyncio.create_task(_data_cleanup_loop())
+
 
 
 

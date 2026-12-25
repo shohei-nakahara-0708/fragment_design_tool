@@ -23,4 +23,6 @@ python-multipart
 
 requests
 
+pandas>=2.1
+numpy
 openpyxl>=3.1

@@ -19,7 +19,7 @@ from openpyxl import Workbook
 from PIL import Image
 
 from regeneron_application import parse_regeneron_申請書
-from regeneron_fragments import FragmentService, Gmail, Store, build_zip, create_router, fragment_html, map_pages, render_images, selected_banners, transcript_message
+from regeneron_fragments import FragmentService, Gmail, Store, build_zip, create_router, fragment_html, map_pages, render_images, requester_name, selected_banners, transcript_message
 from regeneron_sheet import parse_sheet_rows, strip_document_version, strip_event_date, transcript_rows
 
 
@@ -399,6 +399,23 @@ class RegeneronTests(unittest.TestCase):
         self.assertEqual(base[8], 'https://example.com/register?a=1&b=2')
         self.assertEqual(base[14], 'JP.LIB.26.04.0072')
         self.assertEqual(mail, ['浅田様', '【新規依頼】講演会フラグメント申請'])
+
+    def test_requester_is_the_sender_not_the_name_in_the_form(self):
+        def requester(text, sender='Hiroshi Ishida', address='hiroshi.ishida@example.com'):
+            data = base64.urlsafe_b64encode(text.encode()).decode()
+            return requester_name(
+                {'from': f"\"'{sender}' via REGENERON\" <regeneron@ar40.jp>", 'reply-to': f'{sender} <{address}>'},
+                {'payload': {'mimeType': 'text/plain', 'body': {'data': data}}})
+        form = '氏名\r\n\r\n塚田　泰弘　yasuhiro.tsukada@example.com<mailto:yasuhiro.tsukada@example.com>\r\n'
+        signature = 'Hiroshi Ishida　石田　博\r\n'
+        # Sent on a colleague's behalf: the first request, and a reply quoting it.
+        self.assertEqual(requester(form + signature), '石田様')
+        self.assertEqual(requester('針生様\r\n' + signature + 'From: 針生拓\r\n' + form + signature), '石田様')
+        self.assertEqual(requester(form), 'Hiroshi Ishida様')
+        # The form still supplies the Japanese name when the signature has none.
+        self.assertEqual(requester('氏名\r\n\r\n平田 卓也\r\nTakuya Hirata\r\n', 'Takuya Hirata'), '平田様')
+        self.assertEqual(requester('氏名\r\n平田 卓也 Takuya.Hirata@example.com\r\nTakuya Hirata 平田卓也', 'Takuya Hirata', 'takuya.hirata@example.com'), '平田様')
+        self.assertEqual(requester('相澤　信一郎　Shinichiro Aizawa', 'Shinichiro Aizawa'), '相澤様')
 
     def test_transcript_quotes_values_sheets_would_reinterpret(self):
         entry = {'received_at': '2026-10-26T16:00:00+00:00', 'subject': '=IMPORTXML()', 'requester': '',

@@ -5,6 +5,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      "/regeneron/": "http://127.0.0.1:8000",
       "/upload-batch": "http://127.0.0.1:8000",
       "/render": "http://127.0.0.1:8000",
       "/jobs": "http://127.0.0.1:8000",
@@ -14,6 +15,10 @@ export default defineConfig({
       "/debug": "http://127.0.0.1:8000",
       "/jobs/export.zip": "http://127.0.0.1:8000",
       "/lecture-tool": "http://127.0.0.1:8000",
+      "/pdf-slide-tool": "http://127.0.0.1:8000",
+      "/pdf-document-zip-tool": "http://127.0.0.1:8000",
+      "/folder-zip-tool": "http://127.0.0.1:8000",
+      "/video-slide-tool": "http://127.0.0.1:8000",
     },
   },
 });

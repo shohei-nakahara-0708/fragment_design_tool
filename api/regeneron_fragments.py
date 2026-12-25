@@ -70,15 +70,25 @@ def message_text(part):
 
 
 def requester_name(headers, message):
-    # Request mail has an "氏名" field; otherwise the signature shows "Kenta Asada　浅田　健太" or "相澤　信一郎　Shinichiro Aizawa".
+    # The requester is the sender. The "氏名" field may name a colleague (requests sent on someone's behalf), also inside quoted mail,
+    # so the sender's own signature wins: "Kenta Asada　浅田　健太" or "相澤　信一郎　Shinichiro Aizawa".
     text = message_text(message.get("payload", {}))
-    kanji = r"([一-鿿々]+)"
-    match = re.search(r"氏名[ \t　]*(?:\r?\n[ \t　]*)+" + kanji, text)
-    raw = parseaddr(headers.get("reply-to") or headers.get("from", ""))[0]
+    kanji, space = r"([一-鿿々]+)", r"[ \t　]+"
+    raw, address = parseaddr(headers.get("reply-to") or headers.get("from", ""))
     name = re.sub(r"^'(.*)' via .*$", r"\1", raw).strip()
+    match = None
+    if name:
+        match = (re.search(re.escape(name) + space + kanji + space + r"[一-鿿々]", text)
+                 or re.search(kanji + space + r"[一-鿿々]+" + space + re.escape(name), text))
+    if not match:
+        field = re.search(r"氏名[ \t　]*(?:\r?\n[ \t　]*)+" + kanji + r"([^\r\n]*)", text)
+        written = re.search(r"[\w.+-]+@[\w.-]+", field.group(2), re.ASCII) if field else None
+        # An address next to the name that is not the sender's means the field is about someone else.
+        if field and not (name and written and written.group(0).lower() != address.lower()):
+            match = field
     if not match and name:
-        match = (re.search(re.escape(name) + r"[ \t　]+" + kanji, text)
-                 or re.search(kanji + r"[ \t　]+[一-鿿々]+[ \t　]+" + re.escape(name), text))
+        # A signature without a space between family and given name.
+        match = re.search(re.escape(name) + space + kanji, text)
     if not match and not name:
         return ""
     return (match.group(1) if match else name) + "様"

@@ -1,0 +1,55 @@
+/* Shared付き動画スライド (local use only) — layout comes from pdf-slide.css */
+
+.video-slide-config {
+  grid-template-columns: minmax(240px, 2fr) minmax(110px, 0.6fr) minmax(220px, 1.4fr);
+}
+
+.video-slide-picker {
+  display: grid;
+  gap: 8px;
+  max-width: 760px;
+  margin-top: 14px;
+}
+
+.video-slide-picker__video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background: #000000;
+  object-fit: contain;
+}
+
+.video-slide-picker__seek {
+  width: 100%;
+  margin: 2px 0 0;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.video-slide-picker__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.video-slide-picker__time {
+  margin-left: auto;
+  color: #0f172a;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.video-slide-picker__meta {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+@media (max-width: 960px) {
+  .video-slide-config {
+    grid-template-columns: 1fr;
+  }
+}
