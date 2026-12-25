@@ -14847,6 +14847,8 @@ app.add_middleware(
         "https://fragment-design-tool.vercel.app",
         "http://localhost:5173",
     ],
+    # Local UIs on any port (Vite moves to 5174… when 5173 is taken) or opened via 127.0.0.1.
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
