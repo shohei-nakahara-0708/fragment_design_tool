@@ -15029,16 +15029,26 @@ async def database_exception_handler(request: Request, exc: OperationalError):
             }
         )
 
+class _SkipDbInit(Exception):
+    pass
+
+
 @app.on_event("startup")
 async def startup():
     global _cached_template
 
     # データベース初期化（エラーハンドリング付き）
+    # SKIP_DB_INIT=1 (local only) starts without the database, e.g. to use the ZIP tools on a PC that cannot reach it.
+    skip_db_init = (os.getenv("SKIP_DB_INIT") or "").strip().lower() in {"1", "true", "yes", "on"}
     try:
+        if skip_db_init:
+            raise _SkipDbInit()
         logger.info("Starting database initialization...")
         init_db()
         regeneron_service.store.init()
         logger.info("Database initialization completed successfully")
+    except _SkipDbInit:
+        logger.warning("SKIP_DB_INIT is set: started without the database; features that use it will fail")
     except OperationalError as e:
         error_msg = f"Database connection failed during startup: {e}"
         logger.error(error_msg)
